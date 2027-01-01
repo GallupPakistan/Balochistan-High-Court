@@ -29,6 +29,8 @@ LAWYER = re.compile(r"^(?:(?:Mr|Ms|Mrs|Miss)\b\.?|In Person|(?:Additional|Assist
 TITLE = re.compile(r"\b(?:Mr|Ms|Mrs)\.\s?[A-Z]|In Person|(?<!Through )(?:Advocate|Attorney|Prosecutor) General$")
 FOOTER = re.compile(r"^(?:Page\b|Printed\b|Print Date|\d+\s*(?:of|/)\s*\d+$)", re.I)
 
+COURT_HEADER = re.compile(r"^(?:IN THE )?HIGH COURT\b")
+
 
 class ParseError(Exception):
     pass
@@ -135,7 +137,7 @@ def parse_pdf(path, bench_folder):
                 y, r = rows[i]
                 i += 1
                 t = text_of(r)
-                if FOOTER.match(t):
+                if FOOTER.match(t) or COURT_HEADER.match(t):
                     continue
                 mm = re.search(r"For\s+(.+?)\s+dated\s+(.+)", t)
                 if mm or re.search(r"Cause List No", t):
