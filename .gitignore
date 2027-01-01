@@ -1,4 +1,5 @@
 downloads/
+rejected/
 __pycache__/
-*.pyc
-.DS_Store
+*.tmp
+*.xlsx

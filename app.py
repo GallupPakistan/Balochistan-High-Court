@@ -4,6 +4,9 @@ Balochistan High Court - Cause List Analytics Dashboard
 Run with:  streamlit run app.py
 """
 
+import re
+from pathlib import Path
+
 import itertools
 import re
 import numpy as np
@@ -11,7 +14,11 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-DATA_PATH = "data/BHC_Final_File__-_Combined.xlsx"
+DATA_PATH = Path(__file__).resolve().parent / "data" / "balochistan" / "cases"
+DEFAULT_MONTHS = 12
+COLUMN_NAMES = {"City": "Category", "Court_Room": "Court Room", "Bench_Type": "Bench Type", "Case_No": "Case No",
+                "Case_Type": "Case Type", "Case_ID": "Case ID", "Advocates": "Advocate",
+                "Source_File": "Source File"}
 GATE_IMAGE = "assets/bhc_gate.jpg"
 
 st.set_page_config(
@@ -529,35 +536,33 @@ def chart_histogram(dframe, col, title, emoji, key, nbins=15):
 # ------------------------------------------------------------------
 # DATA LOADING
 # ------------------------------------------------------------------
-@st.cache_data
-def load_data(path):
-    xl = pd.ExcelFile(path)
-    df = pd.concat([xl.parse(s) for s in xl.sheet_names], ignore_index=True)
-    df = df[df["Source File"].notna()].copy()
-
-    df["ParsedDate"] = df["Date"].astype(str).str.extract(r"(\d{1,2}\s+\w{3}\s+\d{4})")[0]
-    df["ParsedDate"] = pd.to_datetime(df["ParsedDate"], format="%d %b %Y", errors="coerce")
-
-    def cma_count(x):
-        if not isinstance(x, str) or not x.strip():
-            return 0
-        items = [i for part in x.split("|") for i in part.split(",") if i.strip()]
-        return len(items)
-    df["CMA_Count"] = df["CMAs"].apply(cma_count)
-
+@st.cache_data(max_entries=3)
+def load_data(months, mtimes):
+    df = pd.concat([pd.read_parquet(DATA_PATH / f"{m}.parquet") for m in months],
+                   ignore_index=True).rename(columns=COLUMN_NAMES)
+    df["Institution"] = df["Category"]
+    df["ParsedDate"] = df["Date"]
+    df["Date"] = df["Date"].dt.strftime("%d %b %Y")
+    df["Court Room"] = df["Court Room"].astype("string")
+    # August 2026 se purane extractor ne CMAs ghalat cases ke sath lagaye; sirf tasdeeq shuda gine jate hain
+    verified = df["ParsedDate"] < "2026-08-01"
+    df["CMA_Count"] = df["CMAs"].map(lambda x: len([i for i in re.split(r"[|,]", x) if i.strip()])).where(verified)
     for col in ["Category", "Judges", "Case Type", "Advocate", "Section",
                 "Institution", "Bench Type", "Court Room"]:
-        df[col] = df[col].fillna("Not Specified").astype(str).str.strip()
-
+        df[col] = df[col].fillna("").astype(str).str.strip().replace("", "Not Specified")
     return df
 
 
-try:
-    df = load_data(DATA_PATH)
-except FileNotFoundError:
-    st.error(f"⚠️ Couldn't find the data file at `{DATA_PATH}`. Check that it's been uploaded "
-             f"to the app's `data/` folder and try again.")
+def by_advocate(d):
+    """Har wakeel ki alag row."""
+    return d.assign(Advocate=d["Advocate"].str.split("; ")).explode("Advocate", ignore_index=True)
+
+
+all_months = sorted(p.stem for p in DATA_PATH.glob("*.parquet"))[-DEFAULT_MONTHS:]
+if not all_months:
+    st.error(f"Couldn't find any data files in `{DATA_PATH}`.")
     st.stop()
+df = load_data(tuple(all_months), tuple((DATA_PATH / f"{m}.parquet").stat().st_mtime for m in all_months))
 
 COLOR_MAPS = {c: build_color_map(df[c]) for c in COLOR_MAP_COLUMNS if c in df.columns}
 
@@ -605,7 +610,7 @@ with st.sidebar:
         date_range = None
 
     inst_f = st.multiselect("🏛️ Institution", sorted(df["Institution"].unique()))
-    judge_f = st.multiselect("👨‍⚖️ Judges", sorted(df["Judges"].unique()))
+    judge_f = st.multiselect("👨‍⚖️ Judges", sorted(df["Judges"].str.split(" & ").explode().unique()))
 
     gdf = df.copy()
     if isinstance(date_range, tuple) and len(date_range) == 2:
@@ -615,7 +620,7 @@ with st.sidebar:
     if inst_f:
         gdf = gdf[gdf["Institution"].isin(inst_f)]
     if judge_f:
-        gdf = gdf[gdf["Judges"].isin(judge_f)]
+        gdf = gdf[gdf["Judges"].map(lambda b: not set(judge_f).isdisjoint(b.split(" & "))).astype(bool)]
 
     st.caption(f"📋 {len(gdf):,} of {len(df):,} cases match")
     st.download_button(
@@ -624,6 +629,12 @@ with st.sidebar:
         "bhc_global_filtered.csv",
         "text/csv",
     )
+
+if gdf.empty:
+    st.warning("No cases match these filters.")
+    st.stop()
+st.sidebar.info("CMA figures cover July 2026 and earlier only: later CMAs were attached to the wrong cases. "
+                "Court rooms are missing from October 2026.")
 
 # ------------------------------------------------------------------
 # TOP NAV
@@ -681,9 +692,9 @@ with tab_home:
     st.markdown("---")
     st.markdown("### 📌 Snapshot")
     k1, k2, k3 = st.columns(3)
-    k1.metric("📁 Total Cases", f"{len(gdf):,}")
+    k1.metric("📁 Total Hearings", f"{len(gdf):,}")
     k2.metric("👨‍⚖️ Judge Panels", gdf["Judges"].nunique())
-    k3.metric("📎 Avg CMAs / Case", f"{gdf['CMA_Count'].mean():.1f}" if len(gdf) else "N/A")
+    k3.metric("📎 Avg CMAs / Case", f"{gdf['CMA_Count'].mean():.1f}" if gdf["CMA_Count"].notna().any() else "N/A")
 
     if gdf["ParsedDate"].notna().any():
         start, end = gdf["ParsedDate"].min(), gdf["ParsedDate"].max()
@@ -798,14 +809,14 @@ with tab_types:
                              selector_label="Case types to show"),
         lambda: chart_line_single(gdf, "Cases per Cause List Date", "📈", "ct_trend"),
         lambda: chart_histogram(gdf, "CMA_Count", "Distribution of CMAs per Case", "📊", "ct_hist"),
-        lambda: chart_bar_h(gdf, "Advocate", "Top Advocates", "🧑‍💼", key="ct_advocates",
+        lambda: chart_bar_h(by_advocate(gdf), "Advocate", "Top Advocates", "🧑‍💼", key="ct_advocates",
                              selector_label="Advocates to show"),
         lambda: chart_pie(gdf, "Case Type", "Case Type Share", "🥧", key="ct_pie"),
         lambda: chart_treemap(gdf, ["Category", "Case Type"], "Category → Case Type", "🌳", "ct_treemap"),
         lambda: chart_box(gdf, "Case Type", "CMA_Count", "CMA Load by Case Type", "📦", n=8, key="ct_box", max_len=16),
         lambda: chart_heatmap(gdf, "Case Type", "Section", "Case Type × Section", "🔥", n_row=8, key="ct_heat"),
         lambda: chart_area(gdf, "Cumulative Case Trend", "📈", "ct_area"),
-        lambda: chart_bubble(gdf, "Advocate", "Advocate Caseload vs CMA Load", "🔵", n=10, key="ct_bubble", max_len=14),
+        lambda: chart_bubble(by_advocate(gdf), "Advocate", "Advocate Caseload vs CMA Load", "🔵", n=10, key="ct_bubble", max_len=14),
     ])
 
 with tab_pendency:
@@ -817,10 +828,12 @@ with tab_pendency:
         "gaps is a signal of a slow-moving or repeatedly adjourned case."
     )
 
-    case_col = "Case No"
+    # Ek hi case number har bench mein ho sakta hai, is liye bench ka naam sath lagate hain
+    case_col = "Case"
+    gdf = gdf.assign(Case=gdf["Case No"] + " (" + gdf["Category"] + ")")
     valid = gdf[gdf[case_col].notna() & (gdf[case_col].astype(str).str.strip() != "")].copy()
     stats = valid.groupby(case_col).agg(
-        Appearances=(case_col, "size"),
+        Appearances=("ParsedDate", "nunique"),
         First_Seen=("ParsedDate", "min"),
         Last_Seen=("ParsedDate", "max"),
         Judges=("Judges", "first"),
@@ -946,7 +959,7 @@ with tab_explorer:
             lambda: chart_bar_h(filtered, "Case Type", "Filtered: Top Case Types", "📁", n=10, key="ex_type"),
             lambda: chart_bar_h(filtered, "Institution", "Filtered: Cases by Institution", "🏛️", n=10, key="ex_inst"),
             lambda: chart_bar_h(filtered, "Judges", "Filtered: Top Judge Panels", "👨‍⚖️", n=10, key="ex_judges"),
-            lambda: chart_bar_h(filtered, "Advocate", "Filtered: Top Advocates", "🧑‍💼", n=10, key="ex_advocates"),
+            lambda: chart_bar_h(by_advocate(filtered), "Advocate", "Filtered: Top Advocates", "🧑‍💼", n=10, key="ex_advocates"),
             lambda: chart_line_single(filtered, "Filtered: Cases per Cause List Date", "📈", "ex_trend"),
             lambda: chart_histogram(filtered, "CMA_Count", "Filtered: CMA Distribution", "📊", "ex_hist"),
             lambda: chart_bar_v(filtered, "Court Room", "Filtered: Court Room Utilization", "🏢", key="ex_room"),
@@ -955,7 +968,7 @@ with tab_explorer:
         ])
 
     show_cols = ["Category", "Source File", "Date", "Court Room", "Judges", "Section",
-                 "Case No", "Case Type", "Petitioner", "Respondent", "Advocate", "CMAs"]
+                 "Case No", "Case Type", "Petitioner", "Respondent", "Advocate", "Quality"]
     show_cols = [c for c in show_cols if c in filtered.columns]
     st.markdown("#### 🗒️ Filtered Case List")
     st.dataframe(filtered[show_cols], use_container_width=True, height=500)

@@ -26,21 +26,22 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install -r scripts/requirements.txt
+        run: pip install -r scripts/requirements.txt -r scraper/requirements.txt
 
       - name: Download new cause list PDFs
         env:
           BHC_LOOKBACK_DAYS: ${{ github.event.inputs.lookback_days || '10' }}
         run: python scripts/download_causelists.py
 
-      - name: Extract PDFs into Excel
-        run: python scripts/extract_causelists.py
+      - name: Parse PDFs into Parquet
+        run: python scraper/update_balochistan.py
 
       - name: Commit and push if data changed
+        if: ${{ !cancelled() }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/BHC_Final_File__-_Combined.xlsx
+          git add data/balochistan
           if git diff --cached --quiet; then
             echo "No data changes."
           else

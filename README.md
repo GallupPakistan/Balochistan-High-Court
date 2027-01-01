@@ -1,80 +1,36 @@
-# ⚖️ BHC Cause List Analytics Dashboard
-
-An interactive Streamlit dashboard for analyzing publicly published cause lists from the **Balochistan High Court** (Principal Seat Quetta, its benches, and tribunals) — hearing schedules, bench composition, judge workload, case types, and case aging.
-
-## Features
-
-- **🏠 Home** — project overview and a KPI snapshot (total cases, judge panels, avg CMAs/case, date range, month-over-month case volume change)
-- **📊 Overview** — case distribution by category, section, bench type, and institution
-- **👨‍⚖️ Judges & Workload** — judge panel caseloads, court room utilization, judge × section workload heatmaps
-- **📁 Case Types & Trends** — case type breakdowns, filing trends over time, advocate activity
-- **⏳ Pendency & Aging** — re-listing frequency and hearing-gap analysis per judge panel and section (a proxy for case aging, since the source data has no filing/disposal date)
-- **🔍 Case Explorer** — full-text search and filtering across the case list, with CSV export
-- **Global sidebar filters** (date range, institution, judges) apply across every tab, with a one-click CSV export of the filtered view
-- Every chart offers a **Chart / Table** toggle, and category colors stay consistent for the same value across every tab
-
-## Tech Stack
-
-- [Streamlit](https://streamlit.io/) — app framework
-- [Plotly Express](https://plotly.com/python/plotly-express/) — charts
-- [Pandas](https://pandas.pydata.org/) — data processing
-- [OpenPyXL](https://openpyxl.readthedocs.io/) — Excel file reading (via pandas)
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.9+
-
-### Installation
-
-```bash
-git clone https://github.com/<your-username>/<repo-name>.git
-cd <repo-name>
-pip install -r requirements.txt
-```
-
-### Data Setup
-
-Place the source Excel file at:
+# Balochistan High Court cause list
 
 ```
-data/BHC_Cause_List_Combined.xlsx
+app.py                          Streamlit dashboard
+data/balochistan/cases/         har mahine ki alag Parquet file
+data/balochistan/update_log.csv kis din, kis bench ki kitni rows hain
+scripts/download_causelists.py  PDF downloader (purana, tabdeel nahi hua)
+scraper/                        naya PDF parser aur monthly update
+.github/workflows/              roz ka automatic update
 ```
 
-It must contain a sheet named `Cause List` with (at minimum) these columns: `Source File`, `Date`, `Category`, `Judges`, `Case Type`, `Advocate`, `Section`, `Institution`, `Bench Type`, `Court Room`, `Case No`, `Petitioner`, `Respondent`, `CMAs`.
+`streamlit run app.py`
 
-Optionally, add a court image at:
+## Data ki haalat
 
-```
-assets/bhc_gate.jpg
-```
+Yeh data asal PDFs se nahi, purani Excel ke text se bahal kiya gaya hai (PDFs maujood nahi thin).
 
-### Run
+`Quality` column:
+- `ok`         row pehle se theek thi
+- `repaired`   alag ki gayi; naam usi Case ID ki doosri row se liye gaye ya sirf column theek kiye gaye
+- `estimated`  petitioner ka naam andazay se alag kiya gaya (test mein taqreeban 7% mein farq nikla)
+- `partial`    koi naam nahi mil saka; bacha hua text `Raw_Text` mein ho sakta hai
 
-```bash
-streamlit run app1.py
-```
+Kami:
+- PDFs ke kam az kam 345 pages (taqreeban 7%) purane extractor ne parhe hi nahi; woh cases is data mein nahi hain.
+- August 2026 se CMAs aksar ghalat case ke sath lage thay, is liye `CMAs_Unverified` mein hain aur charts mein shamil nahi.
+- Court room October 2026 se khali hai.
 
-The app opens at `http://localhost:8501`.
+## Naya parser
 
-## Project Structure
+`python scripts/download_causelists.py` phir `python scraper/update_balochistan.py`
 
-```
-.
-├── app1.py                          # Main Streamlit app
-├── data/
-│   └── BHC_Cause_List_Combined.xlsx # Source cause list data (not included)
-├── assets/
-│   └── bhc_gate.jpg                 # Court image for the Home tab (optional)
-├── requirements.txt
-└── README.md
-```
-
-## Disclaimer
-
-The data presented in this dashboard is sourced from publicly available cause lists published by the Balochistan High Court. The information has been compiled and parsed for improved understanding and accessibility.
-
-## License
-
-MIT — feel free to fork and adapt for other courts or jurisdictions.
+Parser asal PDFs dekhe baghair, purane code aur data se maloom layout par bana hai. Is liye jo PDF jaanch mein
+fail ho us ka data save nahi hota: woh `rejected/` mein jati hai aur run fail hota hai. Jaanch: har Case ID ka apna
+case, judge, section, petitioner aur respondent maujood, aur kisi khanay mein doosra text nahi.
+Downloader sirf division aur single bench ki files dhoondhta hai; larger bench ki lists nahi aatin.
