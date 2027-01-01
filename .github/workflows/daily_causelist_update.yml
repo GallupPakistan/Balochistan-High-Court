@@ -48,3 +48,10 @@ jobs:
             git commit -m "Daily cause list update: $(date -u +'%Y-%m-%d')"
             git push
           fi
+
+      - name: Keep rejected PDFs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-pdfs
+          path: rejected/
